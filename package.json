@@ -1,0 +1,1 @@
+{"description":"OddsLens — cross-venue prediction-market evidence & discrepancy radar, anchored to Solana.","engines":{"node":">=18"},"name":"odds-lens","private":true,"scripts":{"collect":"node src/collect.mjs","probe":"node src/probe.mjs","test":"node tests/smoke.mjs"},"type":"module","version":"0.1.0"}
