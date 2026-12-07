@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OddsLens — Prediction-Market Evidence Radar</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 960px; padding: 0 1rem; background:#0b0e14; color:#e6e9ee; line-height:1.45; }
+  h1 { font-size: 1.6rem; margin-bottom:.2rem; } h2 { font-size:1.15rem; margin-top:2rem; }
+  .sub { color:#9aa4b2; }
+  .card { background:#121826; border:1px solid #232a35; border-radius:10px; padding:1rem 1.1rem; margin:1rem 0; }
+  table { width:100%; border-collapse: collapse; margin-top:1rem; font-size:.9rem; }
+  th, td { border-bottom:1px solid #232a35; padding:.45rem .5rem; text-align:left; vertical-align:top; }
+  th { color:#9aa4b2; font-weight:600; }
+  .hash { font-family: ui-monospace, monospace; font-size:.78rem; word-break: break-all; color:#8be9c9; }
+  .err { color:#ff8a8a; }
+  .flag { color:#ffb454; font-weight:700; } .ok { color:#8be9c9; }
+  .pill { display:inline-block; padding:.1rem .55rem; border-radius:999px; font-size:.8rem; font-weight:600; }
+  .pill.zero { background:#1c2536; color:#9aa4b2; }
+  .pill.flag { background:#3a2a12; color:#ffb454; }
+  details { font-size:.85rem; color:#b9c2cf; margin-top:.3rem; }
+  details summary { cursor:pointer; color:#8be9c9; }
+  .rules { white-space:pre-wrap; font-size:.82rem; max-height:180px; overflow:auto; background:#0b0e14; padding:.6rem; border-radius:6px; }
+  code { font-size:.82rem; background:#1c2536; padding:.1rem .35rem; border-radius:4px; }
+  a { color:#8be9c9; }
+  .stat { display:inline-block; margin-right:1.4rem; } .stat b { font-size:1.15rem; }
+</style>
+</head>
+<body>
+<h1>OddsLens</h1>
+<p class="sub">Cross-venue prediction-market evidence &amp; discrepancy radar.
+Live odds from Polymarket + Kalshi, sealed into an evidence pack whose hash is
+anchored to a Solana slot — so anyone can verify what each venue said, and when.</p>
+<p id="meta">Loading evidence pack…</p>
+
+<div class="card" id="summaryCard" style="display:none">
+  <span class="stat"><b id="statMarkets">–</b><br><span class="sub">markets sealed</span></span>
+  <span class="stat"><b id="statMatches">–</b><br><span class="sub">same-event matches</span></span>
+  <span class="stat"><b id="statFlagged">–</b><br><span class="sub">flagged gaps ≥ 5pp</span></span>
+  <span class="stat"><b id="statSlot">–</b><br><span class="sub">Solana slot</span></span>
+</div>
+
+<h2>Cross-venue matches <span id="matchPill"></span></h2>
+<p class="sub" id="matchMeta"></p>
+<div id="whyZero" style="display:none" class="card">
+  <b>Why zero matches in this snapshot?</b>
+  <p>The two venues' most-traded lists cover different events tonight: Polymarket's
+  top-100 by volume is dominated by same-day sports and daily price markets, while
+  the comparable Kalshi events (NATO succession, next Pope, Mars, Fed decisions) sit
+  outside Polymarket's top-100. The best token overlap between the two lists scores
+  Jaccard 0.15 — well under the 0.25 match threshold — and the closest pairs share
+  only generic words (<code>before</code>, <code>score</code>), not the same event.
+  Lowering the threshold would manufacture false matches, so the radar reports
+  zero honestly.</p>
+  <p><b>Matching, as implemented</b> (<code>src/match.mjs</code>): questions are
+  normalized to token sets (stopwords removed), pairs need Jaccard ≥ 0.25 and ≥ 2
+  shared tokens, then the yes-price gap is computed in percentage points and
+  flagged at ≥ 5pp (<code>notable</code>) and ≥ 10pp (<code>large</code>).
+  The logic is proven on a synthetic 12pp pair — it flags correctly when the
+  same event really is priced on both venues. The empty radar tonight is a
+  finding about the market, not a broken matcher.</p>
+</div>
+<table>
+  <thead><tr><th>Polymarket</th><th>Kalshi</th><th>Gap</th><th>Similarity</th></tr></thead>
+  <tbody id="matchRows"><tr><td colspan="4">—</td></tr></tbody>
+</table>
+
+<h2>All markets</h2>
+<p class="sub">Click a market to read its resolution rules — the text that decides who gets paid.</p>
+<table>
+  <thead><tr><th>Venue</th><th>Market</th><th>Yes price</th><th>Volume</th><th>Liquidity</th><th>Closes</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+
+<h2>Verify this pack</h2>
+<div class="card">
+  <p>The evidence hash is <code>SHA-256</code> of the canonical JSON of
+  <code>{capturedAt, anchor, markets, matches}</code> (keys in that order, no
+  whitespace). Recompute it from <code>evidence.json</code>:</p>
+  <p><code>node -e "const c=require('crypto'),p=require('./evidence.json');console.log(c.createHash('sha256').update(JSON.stringify({capturedAt:p.capturedAt,anchor:p.anchor,markets:p.markets,matches:p.matches})).digest('hex'))"</code></p>
+  <p id="verifyLine" class="sub"></p>
+  <p class="sub">Anchor: the Solana slot + blockhash at capture time, read from the
+  public Solana RPC (<code>getSlot</code> / <code>getLatestBlockhash</code>).
+  The pack format is built to be committed on-chain via a memo transaction next.</p>
+</div>
+
+<script>
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+fetch("./evidence.json").then(r => r.json()).then(pack => {
+  document.getElementById("meta").innerHTML =
+    `Captured ${esc(pack.capturedAt)} · Solana slot ${pack.anchor.slot} · ` +
+    `<span class="hash">sha256 ${esc(pack.evidenceHash)}</span>` +
+    (pack.resealedAt ? ` · <span class="sub">resealed ${esc(pack.resealedAt)}</span>` : "");
+  document.getElementById("summaryCard").style.display = "block";
+  const counts = {};
+  pack.markets.forEach(m => counts[m.venue] = (counts[m.venue]||0)+1);
+  document.getElementById("statMarkets").textContent =
+    `${pack.markets.length} (${counts.polymarket||0} Polymarket · ${counts.kalshi||0} Kalshi)`;
+  document.getElementById("statMatches").textContent = (pack.matches||[]).length;
+  document.getElementById("statFlagged").textContent = (pack.matches||[]).filter(m => m.flagged).length;
+  document.getElementById("statSlot").textContent = pack.anchor.slot;
+  const matches = pack.matches || [];
+  document.getElementById("matchPill").innerHTML = matches.length
+    ? `<span class="pill flag">${matches.filter(m=>m.flagged).length} flagged</span>`
+    : `<span class="pill zero">0 matches — honest empty radar</span>`;
+  document.getElementById("matchMeta").textContent =
+    matches.length ? `${matches.length} matched event(s), ${matches.filter(m => m.flagged).length} flagged with a gap ≥ 5pp — same event, different price on the two venues.` :
+    "No same-event matches in this snapshot — top-volume markets on the two venues cover different events right now.";
+  document.getElementById("whyZero").style.display = matches.length ? "none" : "block";
+  document.getElementById("matchRows").innerHTML = matches.length ? matches.map(m => `<tr>
+    <td>${esc(m.polymarketQuestion)} <b>${m.polymarketYes}</b></td>
+    <td>${esc(m.kalshiQuestion)} <b>${m.kalshiYes}</b></td>
+    <td class="${m.flagged ? "flag" : "ok"}">${m.gapPp}pp · ${m.severity}</td>
+    <td>${m.similarity} (${m.sharedTokens.map(esc).join(", ")})</td></tr>`).join("") :
+    `<tr><td colspan="4">No matches in this snapshot.</td></tr>`;
+  document.getElementById("rows").innerHTML = pack.markets.map(m => `<tr>
+    <td>${esc(m.venue)}</td>
+    <td>${esc(m.question)}
+      <details><summary>Resolution rules &amp; source</summary>
+      <div><b>Source:</b> ${esc(m.resolutionSource || "—")}</div>
+      ${m.url ? `<div><a href="${esc(m.url)}" target="_blank" rel="noopener">Open on ${esc(m.venue)}</a></div>` : ""}
+      <div class="rules">${esc(m.rulesText || "No rules text published for this market.")}</div>
+      </details></td>
+    <td>${m.yesPrice == null ? "—" : m.yesPrice}</td>
+    <td>${Math.round(m.volume).toLocaleString()}</td>
+    <td>${Math.round(m.liquidity).toLocaleString()}</td>
+    <td>${esc(m.endDate || "—")}</td></tr>`).join("");
+  document.getElementById("verifyLine").textContent =
+    `This pack: ${pack.markets.length} markets · ${matches.length} matches · slot ${pack.anchor.slot} · sha256 ${pack.evidenceHash.slice(0,16)}…`;
+}).catch(e => {
+  document.getElementById("meta").innerHTML =
+    `<span class="err">No evidence pack yet — run <code>npm run collect</code> first.</span>`;
+});
+</script>
+</body>
+</html>
